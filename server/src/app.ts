@@ -116,9 +116,10 @@ export function handleWsUpgrade(
   req: IncomingMessage,
   socket: Duplex,
   head: Buffer,
-  allowedOrigins: string[] = []
+  allowedOrigins: string[] = [],
+  paths: readonly string[] = ["/ws"]
 ): void {
-  if ((req.url ?? "").split("?")[0] !== "/ws") {
+  if (!paths.includes((req.url ?? "").split("?")[0])) {
     socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
   }
   const origin = req.headers.origin;

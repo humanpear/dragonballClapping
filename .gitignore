@@ -12,6 +12,7 @@ coverage/
 .vite/
 .turbo/
 .next/
+.vercel/
 .nuxt/
 
 # Test outputs

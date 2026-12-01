@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { WebSocket, type RawData, type WebSocketServer } from "ws";
+import { WebSocket, type RawData } from "ws";
 import {
   ACTIONS,
   advanceBattleState,
@@ -17,6 +17,22 @@ import {
   type OnlineStatus,
   type ServerMessage
 } from "../../shared/protocol.js";
+
+/** The domain can use a real socket or a persisted connection's transport proxy. */
+export interface OnlineSocket {
+  readyState: number;
+  bufferedAmount: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  terminate(): void;
+  ping(): void;
+  on(event: string, listener: (...args: any[]) => void): unknown;
+}
+
+export interface OnlineSocketServer {
+  on(event: "connection", listener: (socket: OnlineSocket) => void): unknown;
+  on(event: "close", listener: () => void): unknown;
+}
 
 export interface OnlineOptions {
   now?: () => number;
@@ -39,7 +55,7 @@ interface Session {
   token: string;
   id: string;
   name: string;
-  socket: WebSocket | null;
+  socket: OnlineSocket | null;
   status: OnlineStatus;
   mode: OnlineMode | null;
   roomCode: string | null;
@@ -89,6 +105,16 @@ interface Connection {
   messages: number;
 }
 
+export interface OnlineServiceState {
+  schema: 1;
+  sessions: Array<Omit<Session, "socket" | "pendingResults"> & { socketId: string | null; pendingResults: Array<[number, OnlineSnapshot]> }>;
+  rooms: Room[];
+  matches: Array<Omit<Match, "disconnected" | "inputs"> & { disconnected: Array<[string, number]>; inputs: Array<[string, [Action | null, Action | null]]> }>;
+  connections: Array<Omit<Connection, "session"> & { socketId: string; sessionToken: string | null }>;
+  pairCooldown: Array<[string, number]>;
+  stateSeq: number;
+}
+
 const id = () => randomBytes(18).toString("hex");
 const actionSet = new Set<string>(ACTIONS);
 const validInt = (value: unknown): value is number =>
@@ -101,7 +127,7 @@ export class OnlineService {
   private sessions = new Map<string, Session>();
   private rooms = new Map<string, Room>();
   private matches = new Map<string, Match>();
-  private connections = new Map<WebSocket, Connection>();
+  private connections = new Map<OnlineSocket, Connection>();
   private pairCooldown = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private stateSeq = 0;
@@ -109,7 +135,7 @@ export class OnlineService {
   private readonly now: () => number;
   private readonly options: Required<Omit<OnlineOptions, "now">>;
 
-  constructor(private readonly wsServer: WebSocketServer, options: OnlineOptions = {}) {
+  constructor(private readonly wsServer: OnlineSocketServer, options: OnlineOptions = {}) {
     const epoch = Date.now();
     const monotonicStart = performance.now();
     // Keep an epoch-shaped clock for clients without letting OS time adjustments move deadlines.
@@ -143,11 +169,78 @@ export class OnlineService {
     this.timer = null;
   }
 
+  /** Serializable domain state; transports are referenced only by their connection epoch. */
+  exportState(socketId: (socket: OnlineSocket) => string): OnlineServiceState {
+    return {
+      schema: 1,
+      sessions: [...this.sessions.values()].map(({ socket, pendingResults, ...session }) => ({
+        ...session, socketId: socket ? socketId(socket) : null, pendingResults: [...pendingResults]
+      })),
+      rooms: [...this.rooms.values()],
+      matches: [...this.matches.values()].map(({ disconnected, inputs, ...match }) => ({
+        ...match, disconnected: [...disconnected], inputs: [...inputs]
+      })),
+      connections: [...this.connections].map(([socket, { session, ...connection }]) => ({
+        ...connection, socketId: socketId(socket), sessionToken: session?.token ?? null
+      })),
+      pairCooldown: [...this.pairCooldown], stateSeq: this.stateSeq
+    };
+  }
+
+  /** Called on a fresh reducer before processing the next globally ordered commands. */
+  restoreState(state: OnlineServiceState, socketForId: (id: string) => OnlineSocket): void {
+    if (state.schema !== 1) throw new Error("Unsupported online state schema");
+    this.sessions = new Map(state.sessions.map(({ socketId, pendingResults, ...session }) => [session.token, {
+      ...session, socket: socketId ? socketForId(socketId) : null, pendingResults: new Map(pendingResults)
+    }]));
+    this.rooms = new Map(state.rooms.map(room => [room.code, room]));
+    this.matches = new Map(state.matches.map(({ disconnected, inputs, ...match }) => [match.id, {
+      ...match, disconnected: new Map(disconnected), inputs: new Map(inputs)
+    }]));
+    this.pairCooldown = new Map(state.pairCooldown);
+    this.stateSeq = state.stateSeq;
+    for (const { socketId, sessionToken, ...saved } of state.connections) {
+      const socket = socketForId(socketId);
+      this.connect(socket);
+      Object.assign(this.connections.get(socket)!, saved, { session: sessionToken ? this.sessions.get(sessionToken) ?? null : null });
+    }
+  }
+
+  resyncConnection(socket: OnlineSocket): void {
+    const session = this.connections.get(socket)?.session;
+    if (session?.socket === socket) this.push(session);
+  }
+
+  /** No polling: wake only for an actual game, delivery, lease, or cleanup deadline. */
+  nextWakeAt(): number | null {
+    const now = this.now();
+    const times: number[] = [];
+    for (const room of this.rooms.values()) times.push(room.expiresAt + 1);
+    for (const match of this.matches.values()) {
+      if (match.pausedAt !== null) times.push(...[...match.disconnected.values()].map(at => at + 1));
+      else if (match.deadline !== null) times.push(match.deadline + 1);
+    }
+    for (const session of this.sessions.values()) {
+      if (session.socket && session.pendingResults.size) times.push(session.lastResultSent + this.options.resultRetryMs);
+      if (!session.socket && !session.matchId) times.push(session.lastSeen + this.options.sessionTtlMs + 1);
+      if (session.status === "queue") {
+        if (session.hiddenAt !== null) times.push(session.hiddenAt + this.options.backgroundMs + 1);
+        if (session.eligibleAt > now) times.push(session.eligibleAt);
+      }
+    }
+    for (const until of this.pairCooldown.values()) if (until >= now) times.push(until + 1);
+    for (const connection of this.connections.values()) {
+      if (!connection.session) times.push(connection.openedAt + 10001);
+      times.push(connection.pingAt + (connection.awaitingPong ? this.options.heartbeatTimeoutMs + 1 : this.options.heartbeatMs));
+    }
+    return times.length ? Math.max(now, Math.min(...times)) : null;
+  }
+
   get counts() {
     return { sessions: this.sessions.size, rooms: this.rooms.size, matches: this.matches.size };
   }
 
-  private send(socket: WebSocket | null, message: ServerMessage): void {
+  private send(socket: OnlineSocket | null, message: ServerMessage): void {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     if (socket.bufferedAmount > 1024 * 1024) {
       socket.terminate();
@@ -156,11 +249,11 @@ export class OnlineService {
     socket.send(JSON.stringify(message));
   }
 
-  private error(socket: WebSocket, code: string, message: string): void {
+  private error(socket: OnlineSocket, code: string, message: string): void {
     this.send(socket, { type: "error", code, message });
   }
 
-  private connect(socket: WebSocket): void {
+  private connect(socket: OnlineSocket): void {
     if (this.connections.size >= this.options.maxSessions + 32) {
       socket.close(1013, "server busy");
       return;
@@ -177,7 +270,7 @@ export class OnlineService {
     socket.on("close", () => this.disconnect(socket, connection));
   }
 
-  private receive(socket: WebSocket, connection: Connection, data: RawData): void {
+  private receive(socket: OnlineSocket, connection: Connection, data: RawData): void {
     if (this.disposed) return;
     const now = this.now();
     if (now - connection.windowAt >= 1000) {
@@ -250,7 +343,7 @@ export class OnlineService {
     }
   }
 
-  private hello(socket: WebSocket, connection: Connection, message: Record<string, unknown>, now: number): void {
+  private hello(socket: OnlineSocket, connection: Connection, message: Record<string, unknown>, now: number): void {
     if (connection.session) {
       this.error(socket, "already_connected", "이미 연결되어 있습니다.");
       return;
@@ -312,7 +405,7 @@ export class OnlineService {
     if (match && session.ackSeq < match.resultSeq) this.push(session, "result");
   }
 
-  private disconnect(socket: WebSocket, connection: Connection): void {
+  private disconnect(socket: OnlineSocket, connection: Connection): void {
     this.connections.delete(socket);
     const session = connection.session;
     if (!session || session.socket !== socket) return;
