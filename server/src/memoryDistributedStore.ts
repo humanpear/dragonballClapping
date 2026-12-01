@@ -68,7 +68,8 @@ export class MemoryDistributedStore implements DistributedStore {
       state: this.state,
       commands: this.commands.slice(0, 64),
       now: Math.max(this.clock, this.now()),
-      nextWakeAt: this.nextWakeAt
+      nextWakeAt: this.nextWakeAt,
+      eventSeq: this.eventSeq
     });
   }
 

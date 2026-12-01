@@ -40,6 +40,7 @@ export class OnlineClient {
   private disposed = false;
   private seenStateSeq = -1;
   private lastPong = 0;
+  private lastPing = 0;
   private minimumRtt = Infinity;
   private acknowledged = new Map<string, number>();
   private restoring = false;
@@ -95,6 +96,7 @@ export class OnlineClient {
       if (socket !== this.socket) return;
       this.seenStateSeq = -1;
       this.minimumRtt = Infinity;
+      this.acknowledged.clear();
       this.send({ type: "hello", ruleVersion: RULE_VERSION, token: this.session.token, matchId: this.session.matchId, lastResultSeq: this.session.lastResultSeq ?? 0 });
     };
     socket.onmessage = event => {
@@ -128,7 +130,9 @@ export class OnlineClient {
         this.session.token = message.token;
         this.persist();
         this.lastPong = Date.now();
+        this.lastPing = Date.now();
         this.publish({ connection: "connected", error: null, clockOffset: message.serverTime - Date.now() });
+        this.send({ type: "ping", sentAt: this.lastPing });
         // A close can overtake an unacknowledged leave on the previous transport.
         // Reset the old slot before sending a new room/queue command on this socket.
         if (this.session.pendingLeave) this.send({ type: "leave" });
@@ -136,8 +140,11 @@ export class OnlineClient {
         this.visibility();
         if (this.maintenance) clearInterval(this.maintenance);
         this.maintenance = setInterval(() => {
-          this.send({ type: "ping", sentAt: Date.now() });
           if (Date.now() - this.lastPong > 6000) { this.socket?.close(); return; }
+          if (Date.now() - this.lastPing >= 2400) {
+            this.lastPing = Date.now();
+            this.send({ type: "ping", sentAt: this.lastPing });
+          }
           if (this.pendingInput) this.send(this.pendingInput);
         }, 600);
         break;
@@ -176,9 +183,12 @@ export class OnlineClient {
           }
         }
         if (s.matchId && s.resultSeq > 0) {
-          const latest = Math.max(s.resultSeq, this.acknowledged.get(s.matchId) ?? 0);
+          const previous = this.acknowledged.get(s.matchId) ?? 0;
+          const latest = Math.max(s.resultSeq, previous);
           this.acknowledged.set(s.matchId, latest);
-          this.send({ type: "ack", matchId: s.matchId, resultSeq: latest });
+          // Re-ack a retried result after a lost acknowledgement, but ordinary beat
+          // snapshots with the same result need no further shared-store writes.
+          if (latest > previous || message.type === "result") this.send({ type: "ack", matchId: s.matchId, resultSeq: latest });
         }
         if (s.stateSeq <= this.seenStateSeq || (s.matchId === this.state.snapshot?.matchId && s.resultSeq < this.state.snapshot.resultSeq)) return;
         this.seenStateSeq = s.stateSeq;

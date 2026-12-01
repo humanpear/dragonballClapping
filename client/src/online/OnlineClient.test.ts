@@ -60,6 +60,31 @@ describe("online session recovery and ordered delivery", () => {
     vi.advanceTimersByTime(600);
     expect(s.sent.filter(m => m.type === "action")).toHaveLength(2);
   });
+  it("avoids repeat state acknowledgements while retrying lost result acknowledgements", () => {
+    const c = client(); c.begin({ type: "queue_join" }); const s = Socket.instances[0]; s.welcome();
+    s.receive({ type: "state", snapshot: snapshot({ resultSeq: 1, stateSeq: 2 }) });
+    s.receive({ type: "state", snapshot: snapshot({ resultSeq: 1, stateSeq: 3 }) });
+    s.receive({ type: "state", snapshot: snapshot({ resultSeq: 1, stateSeq: 4 }) });
+    expect(s.sent.filter(m => m.type === "ack")).toHaveLength(1);
+    s.receive({ type: "result", snapshot: snapshot({ resultSeq: 1, stateSeq: 2 }) });
+    s.receive({ type: "result", snapshot: snapshot({ resultSeq: 2, stateSeq: 5 }) });
+    expect(s.sent.filter(m => m.type === "ack").map(m => m.resultSeq)).toEqual([1, 1, 2]);
+    s.close(); vi.advanceTimersByTime(300);
+    const next = Socket.instances[1]; next.welcome();
+    next.receive({ type: "state", snapshot: snapshot({ resultSeq: 2, stateSeq: 6 }) });
+    expect(next.sent.filter(m => m.type === "ack")).toEqual([{ type: "ack", matchId: "match1", resultSeq: 2 }]);
+  });
+  it("samples the clock less often without delaying input retries or dead-connection detection", () => {
+    const c = client(); c.begin({ type: "queue_join" }); const s = Socket.instances[0]; s.welcome();
+    expect(s.sent.filter(m => m.type === "ping")).toHaveLength(1);
+    vi.advanceTimersByTime(1800);
+    expect(s.sent.filter(m => m.type === "ping")).toHaveLength(1);
+    vi.advanceTimersByTime(600);
+    expect(s.sent.filter(m => m.type === "ping")).toHaveLength(2);
+    vi.advanceTimersByTime(4200);
+    expect(s.readyState).toBe(3);
+    expect(c.getSnapshot().connection).toBe("reconnecting");
+  });
   it("reconnects with the same token and last received result", () => {
     const c = client(); c.begin({ type: "queue_join" }); const s = Socket.instances[0]; s.welcome();
     s.receive({ type: "result", snapshot: snapshot({ resultSeq: 4 }) }); s.close();

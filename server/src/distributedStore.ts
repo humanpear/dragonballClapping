@@ -18,6 +18,7 @@ export interface DistributedHead {
   commands: AdmittedCommand[];
   now: number;
   nextWakeAt: number | null;
+  eventSeq: number;
 }
 export interface DistributedCommit {
   revision: number;
@@ -46,11 +47,11 @@ const TTL_SECONDS = 86400;
 const BATCH_SIZE = 64;
 const OUTBOX_LIMIT = 4096;
 const ENQUEUE = `
-local duplicate = redis.call('GET', KEYS[5])
-if duplicate then return tonumber(duplicate) end
+local previous = redis.call('MGET', KEYS[5], KEYS[4])
+if previous[1] then return tonumber(previous[1]) end
 if redis.call('LLEN', KEYS[1]) >= 4096 then return redis.error_reply('command queue full') end
 local clock = redis.call('TIME')
-local at = math.max(tonumber(clock[1])*1000 + math.floor(tonumber(clock[2])/1000), tonumber(redis.call('GET', KEYS[4]) or '0'))
+local at = math.max(tonumber(clock[1])*1000 + math.floor(tonumber(clock[2])/1000), tonumber(previous[2] or '0'))
 redis.call('SET', KEYS[4], at, 'EX', ARGV[3])
 local id = redis.call('INCR', KEYS[2])
 redis.call('RPUSH', KEYS[1], cjson.encode({id=id, at=at, command=cjson.decode(ARGV[1])}))
@@ -60,28 +61,37 @@ redis.call('SET', KEYS[5], id, 'EX', 600)
 redis.call('PUBLISH', KEYS[3], 'work')
 return id`;
 const READ = `
+local values = redis.call('MGET', KEYS[1], KEYS[2], KEYS[4], KEYS[5], KEYS[6])
 local clock = redis.call('TIME')
-local now = math.max(tonumber(clock[1])*1000 + math.floor(tonumber(clock[2])/1000), tonumber(redis.call('GET', KEYS[5]) or '0'))
-return {redis.call('GET', KEYS[1]) or '0', redis.call('GET', KEYS[2]) or '', redis.call('LRANGE', KEYS[3], 0, ARGV[1]-1), tostring(now), redis.call('GET', KEYS[4]) or ''}`;
+local now = math.max(tonumber(clock[1])*1000 + math.floor(tonumber(clock[2])/1000), tonumber(values[4] or '0'))
+return {values[1] or '0', values[2] or '', redis.call('LRANGE', KEYS[3], 0, ARGV[1]-1), tostring(now), values[3] or '', values[5] or '0'}`;
 const COMMIT = `
 local count = tonumber(ARGV[3])
 if not count or count < 1 or count % 1 ~= 0 then return 0 end
-if tonumber(redis.call('GET', KEYS[1]) or '0') ~= tonumber(ARGV[1]) then return 0 end
+local previous = redis.call('MGET', KEYS[1], KEYS[6])
+local revision = tonumber(previous[1] or '0')
+if revision ~= tonumber(ARGV[1]) then return 0 end
 local last = redis.call('LINDEX', KEYS[3], count-1)
 if not last or cjson.decode(last).id ~= tonumber(ARGV[2]) then return 0 end
 redis.call('SET', KEYS[2], ARGV[4], 'EX', ARGV[7])
-redis.call('INCR', KEYS[1])
-redis.call('EXPIRE', KEYS[1], ARGV[7])
+redis.call('SET', KEYS[1], revision+1, 'EX', ARGV[7])
 redis.call('LTRIM', KEYS[3], ARGV[3], -1)
 redis.call('SET', KEYS[4], ARGV[6], 'EX', ARGV[7])
 local events = cjson.decode(ARGV[5])
+local id = tonumber(previous[2] or '0')
+if #events > 0 and not previous[2] then
+  local tail = redis.call('XREVRANGE', KEYS[5], '+', '-', 'COUNT', 1)
+  if tail[1] then id = tonumber(string.match(tail[1][1], '^(%d+)')) end
+end
 for _, event in ipairs(events) do
-  local id = redis.call('INCR', KEYS[6])
+  id = id + 1
   redis.call('XADD', KEYS[5], tostring(id)..'-0', 'data', cjson.encode(event))
 end
-redis.call('XTRIM', KEYS[5], 'MAXLEN', ARGV[8])
-redis.call('EXPIRE', KEYS[5], ARGV[7])
-redis.call('EXPIRE', KEYS[6], ARGV[7])
+if #events > 0 then
+  redis.call('SET', KEYS[6], id, 'EX', ARGV[7])
+  redis.call('XTRIM', KEYS[5], 'MAXLEN', ARGV[8])
+  redis.call('EXPIRE', KEYS[5], ARGV[7])
+end
 redis.call('PUBLISH', KEYS[7], 'committed')
 return 1`;
 const EVENTS = `
@@ -126,8 +136,8 @@ export class RedisStore implements DistributedStore {
   }
 
   async read(): Promise<DistributedHead> {
-    const [revision, state, commands, now, wake] = await this.client.eval(READ, 5, this.keys.revision, this.keys.state, this.keys.commands, this.keys.wake, this.keys.clock, BATCH_SIZE) as [string, string, string[], string, string];
-    return { revision: Number(revision), state: state ? JSON.parse(state) : null, commands: commands.map(value => JSON.parse(value)), now: Number(now), nextWakeAt: wake ? Number(wake) : null };
+    const [revision, state, commands, now, wake, eventSeq] = await this.client.eval(READ, 6, this.keys.revision, this.keys.state, this.keys.commands, this.keys.wake, this.keys.clock, this.keys.eventSeq, BATCH_SIZE) as [string, string, string[], string, string, string];
+    return { revision: Number(revision), state: state ? JSON.parse(state) : null, commands: commands.map(value => JSON.parse(value)), now: Number(now), nextWakeAt: wake ? Number(wake) : null, eventSeq: Number(eventSeq) };
   }
 
   async commit(update: DistributedCommit): Promise<boolean> {

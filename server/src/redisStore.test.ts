@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { DistributedOnlineService } from "./distributed.js";
 import { RedisStore, type Delivery, type DistributedCommit } from "./distributedStore.js";
-import type { OnlineServiceState } from "./online.js";
+import type { OnlineOptions, OnlineServiceState } from "./online.js";
 import { RULE_VERSION, type ClientMessage, type OnlineSnapshot, type ServerMessage } from "../../shared/protocol.js";
 
 // CI supplies an isolated Redis 8 service. No network access occurs without this opt-in.
@@ -86,11 +86,11 @@ describe.skipIf(!redisUrl)("Redis 8 distributed store integration", () => {
       state: emptyState(stateSeq), deliveries, nextWakeAt: head.now + 1234
     };
   }
-  async function startGateway(): Promise<Gateway> {
+  async function startGateway(options: OnlineOptions = {}): Promise<Gateway> {
     const shared = await store();
     const server = createServer();
     const sockets = new WebSocketServer({ server, maxPayload: 4096 });
-    const service = new DistributedOnlineService(sockets, shared, { resultRetryMs: 100, heartbeatMs: 1000, heartbeatTimeoutMs: 3000 });
+    const service = new DistributedOnlineService(sockets, shared, { resultRetryMs: 100, heartbeatMs: 1000, heartbeatTimeoutMs: 3000, ...options });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
@@ -109,6 +109,30 @@ describe.skipIf(!redisUrl)("Redis 8 distributed store integration", () => {
     client.token = welcome.token;
     await client.wait(message => message.type === "state");
     return client;
+  }
+  function parseCommandStats(info: string): Record<string, number> {
+    return Object.fromEntries([...info.matchAll(/^cmdstat_([^:]+):calls=(\d+),/gm)].map(match => [match[1], Number(match[2])]));
+  }
+  async function measureCommands(label: string, work: () => Promise<void>) {
+    // This is a dedicated CI Redis service, not the production database. Never RESETSTAT.
+    // INFO includes redis.call/pcall commands inside EVAL, as verified by calibration below.
+    const before = parseCommandStats(await admin.info("commandstats"));
+    await work();
+    const after = parseCommandStats(await admin.info("commandstats"));
+    const excluded = new Set(["auth", "hello", "reset", "ping", "select", "quit", "info", "config", "command"]);
+    const byCommand = Object.fromEntries(Object.entries(after)
+      .filter(([command]) => !excluded.has(command.split("|")[0]))
+      .map(([command, calls]) => [command, calls - (before[command] ?? 0)] as const)
+      .filter(([, calls]) => calls > 0));
+    const result = {
+      label,
+      callsIncludingLua: Object.values(byCommand).reduce((total, calls) => total + calls, 0),
+      scriptCalls: (byCommand.eval ?? 0) + (byCommand.evalsha ?? 0),
+      byCommand
+    };
+    // CI retains this compact summary in its test log; it contains no keys or credentials.
+    console.info("REDIS_COMMAND_USAGE", JSON.stringify(result));
+    return result;
   }
 
   beforeEach(async () => {
@@ -251,6 +275,64 @@ describe.skipIf(!redisUrl)("Redis 8 distributed store integration", () => {
     expect(await reader.readEvents(cursor)).toEqual({ events: [], cursor: 4100, gap: false });
   });
 
+  it("calibrates INFO commandstats to include the Lua command and its nested Redis calls", async () => {
+    const usage = await measureCommands("calibration-one-eval-seven-gets", async () => {
+      await admin.eval("for i = 1, 7 do redis.call('GET', KEYS[1]) end return 1", 1, key("calibration"));
+    });
+    expect(usage.byCommand.eval).toBe(1);
+    expect(usage.byCommand.get).toBe(7);
+    expect(usage.callsIncludingLua).toBe(8);
+  });
+
+  it("measures the full admission, reduction, and durable output cycle rather than only EVAL calls", async () => {
+    const writer = await store();
+    const iterations = 20;
+    let cursor = 0;
+    const usage = await measureCommands("twenty-commits-two-deliveries-each", async () => {
+      for (let index = 0; index < iterations; index++) {
+        await writer.enqueue({ kind: "pulse" }, `measured-cycle-${index}`);
+        const deliveries: Delivery[] = ["a", "b"].map(connectionId => ({
+          kind: "message", connectionId, data: JSON.stringify({ type: "state", sequence: index + 1 })
+        }));
+        expect(await writer.commit(await updateFor(writer, deliveries, index + 1))).toBe(true);
+        const output = await writer.readEvents(cursor);
+        expect(output.gap).toBe(false);
+        expect(output.events.map(({ id: _id, ...event }) => event)).toEqual(deliveries);
+        cursor = output.cursor;
+      }
+    });
+    expect(cursor).toBe(iterations * 2);
+    expect(usage.scriptCalls).toBeGreaterThan(0);
+    expect(usage.callsIncludingLua).toBeGreaterThan(usage.scriptCalls);
+    console.info("REDIS_COMMANDS_PER_CYCLE", usage.callsIncludingLua / iterations);
+  });
+
+  it("answers forty clock pings across two gateways without any Redis commands or state commits", async () => {
+    const left = await startGateway({ heartbeatMs: 1e9 }), right = await startGateway({ heartbeatMs: 1e9 });
+    const a = await connect(left), b = await connect(right);
+    await sleep(30); // Let the initial subscribe/admission notifications arrive before measuring.
+    await Promise.all([left.service.flush(), right.service.flush()]);
+    const before = await left.store.read();
+    const usage = await measureCommands("forty-clock-pings-two-gateways", async () => {
+      for (let index = 1; index <= 20; index++) {
+        const marks = [a.messages.length, b.messages.length];
+        a.send({ type: "ping", sentAt: index });
+        b.send({ type: "ping", sentAt: index });
+        const replies = await Promise.all([a, b].map((client, player) =>
+          client.wait(message => message.type === "pong" && message.sentAt === index, marks[player])));
+        for (const reply of replies) {
+          expect(reply.type).toBe("pong");
+          if (reply.type === "pong") expect(reply.serverTime).toBeGreaterThanOrEqual(before.now - 100);
+        }
+      }
+    });
+    const after = await right.store.read();
+    expect(usage.callsIncludingLua).toBe(0);
+    expect(after.revision).toBe(before.revision);
+    expect(after.commands).toHaveLength(0);
+    expect(after.state).toEqual(before.state);
+  }, 15_000);
+
   it("restores a live match and unacknowledged result on a fresh gateway using independent Redis clients", async () => {
     const left = await startGateway(), right = await startGateway();
     const a = await connect(left), b = await connect(right);
@@ -289,9 +371,8 @@ describe.skipIf(!redisUrl)("Redis 8 distributed store integration", () => {
     expect(restored.state).toMatchObject({ matchId, resultSeq: 1, battle: { playerEnergy: 1, cpuEnergy: 0 } });
     expect(restored.state.stateSeq).toBeGreaterThan(originalStateSeq);
     restored.send({ type: "ack", matchId, resultSeq: 1 });
-    const barrier = Date.now();
-    restored.send({ type: "ping", sentAt: barrier });
-    await restored.wait(message => message.type === "pong" && message.sentAt === barrier);
+    // A clock pong can be answered from a gateway cache, so observe durable acknowledgement.
+    await eventually(async () => (await replacement.store.read()).state?.sessions.find(value => value.token === a.token)?.ackSeq === 1);
     const session = (await replacement.store.read()).state!.sessions.find(value => value.token === a.token);
     expect(session).toMatchObject({ ackSeq: 1, pendingResults: [] });
   }, 25_000);

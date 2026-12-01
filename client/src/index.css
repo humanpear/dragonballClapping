@@ -122,7 +122,8 @@ img { user-select: none; -webkit-user-drag: none; }
   height: 100svh;
   min-height: 430px;
   isolation: isolate;
-  overflow: hidden;
+  /* Foreground hands extend past the frame; focus must never scroll the arena. */
+  overflow: clip;
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
