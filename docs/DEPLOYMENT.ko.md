@@ -81,6 +81,10 @@ node scripts/run-e2e.mjs --output .cache/render-e2e
 
 ## 배포 기록
 
+GitHub 배포 브랜치에 최신 게임 소스와 설정을 업로드했다. 커밋 `baa3788c8d3ffa794c071cb49dc746b168cd39e8`의 [Linux/Docker 검증 실행](https://github.com/humanpear/dragonballClapping/actions/runs/46748911415)이 성공했다. Ubuntu 24.04·Node 24에서 단위 테스트·lint·자산 검사, 실제 production Docker 빌드와 컨테이너 기동, 해당 컨테이너를 대상으로 한 브라우저 E2E 9개가 모두 통과했다(E2E 51.8초).
+
+이는 클라우드 CI의 임시 검증 컨테이너이며 친구가 접속할 상시 호스팅 서비스는 아니다. 검증 종료 후 CI 컨테이너는 종료됐다. Render 계정 연결과 새 유료 서비스 사용에 대한 응답을 기다리고 있으며, 서비스 생성이나 반복 과금은 시작하지 않았다.
+
 | 항목 | 현재 상태 |
 |---|---|
 | Render 계정·과금 연결 | 확인 필요 |
@@ -88,7 +92,7 @@ node scripts/run-e2e.mjs --output .cache/render-e2e
 | 서비스 ID | 미정 |
 | 공개 HTTPS 주소 | 미정 |
 | 배포 커밋 | 미정 |
-| 클라우드 Docker 빌드 | 미검증 |
+| 클라우드 Docker 빌드 | GitHub Linux runner에서 빌드·기동·E2E 9개 통과 |
 | 배포 주소 E2E | 미검증 |
 | 로컬 서버·터널 종료 후 대전 | 미검증 |
 | 실제 PC 전원 종료 시험 | 미실행 |
