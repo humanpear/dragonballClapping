@@ -1,8 +1,49 @@
 # 개발 및 최종 검증 기록
 
+## 최신 기록: Vercel Production 배포 — 2026-12-02
+
+실제 운영 주소는 **[dragonball-clapping.vercel.app](https://dragonball-clapping.vercel.app)**다. Vercel 정적 배포와 Node 24 WebSocket Function, Upstash Redis Free를 연결했다. 개발 PC의 서버·임시 터널 없이 실행되는 구성이다. 자세한 배포 설정은 [Vercel 배포 문서](DEPLOYMENT_VERCEL.ko.md)에 있다. Render 배포안은 사용하지 않는다.
+
+| 확인 항목 | 결과 |
+|---|---|
+| 검증한 코드 커밋 | `0d3ec23342bb4c43bf4778e4979f8f4625917074` |
+| 코드 검증 Production Deployment | `dpl_F9njzjpLCXt3zK5rjq4DjiQpHMoc` |
+| 실행 자원 | `api/ws`: HND1, Node 24, 최대 300초 / Vite 정적 배포 |
+| Git 연결 | `humanpear/dragonballClapping` 연결 복구, `codex/always-on-pvp`를 Production 브랜치로 설정 |
+| 공유 저장소 | Upstash Redis Free, Tokyo, Production·Preview 연결 및 namespace 분리 |
+| 공개 인증 없는 상태 확인 | `/health` HTTP 200, `redis-websocket`, 검사 시 위 코드 커밋과 `revision` 일치 |
+| 최종 코드 CI | 실제 Redis 8 포함 서버 73/73·클라이언트 92/92·Docker E2E 13/13 통과 (E2E 57.5초) |
+| 실제 공개 주소 브라우저 E2E | `0d3ec23`에서 13/13 통과, 1.9분. 자료: `.cache/vercel-final-e2e/` |
+| 모바일·PC 화면 회귀 | 360×640·390×844·844×390·1366×768의 중앙 정렬·버튼 경계·CPU 터치 입력 통과. 재접속 후 모바일 및 PC 캡처 직접 확인 |
+| 로비 PvP 메뉴 | 빠른 대전·방 만들기·참가하기 활성화, `준비중` 표시 없음 확인 |
+| 최종 코드 300초 WebSocket 경계 | 371.078초 관찰 통과, 자연 종료 후 439/1,203ms에 같은 매치로 자동 복구 |
+| Redis 명령 절감 | 시계 ping 40개 구간에서 실제 Redis 명령 0회. 상태 저장·출력 20회 구간은 621회 |
+| 로컬 게임 서버 | 8787·4173 포트 listener 없음 확인 |
+| 실제 PC 전원 종료 시험 | 미실행 |
+
+[최종 코드 CI](https://github.com/humanpear/dragonballClapping/actions/runs/46764003441), [코드 검증 배포](https://vercel.com/humanpears-projects/dragonball-clapping/F9njzjpLCXt3zK5rjq4DjiQpHMoc). 이 표는 기능 검증에 사용한 코드 커밋을 기록한다. 이후 문서만 수정한 커밋의 배포와 구분한다.
+
+분산 상태 검증은 Redis의 시각, 중복 입력 접수, Lua 원자적 저장과 CAS 경합, pub/sub 알림, Streams 결과 기록·잘림 복구, 독립 Redis 연결을 쓰는 새 게이트웨이의 매치 복원을 포함한다. 이는 기존 단일 메모리 서버의 프로세스 재시작 제약을 해결하기 위한 추가 구현과 검증이다.
+
+최종 코드의 공개 PvP 검사는 371.078초 동안 진행했다. 방 대전 3:0 종료·양측 리매치 후 새 방에서 335.044초를 진행하며 양측 상태 904회가 일치하고 프로토콜 오류 0건임을 확인했다. 약 309.645/309.501초의 자연 연결 종료 후 439/1,203ms 만에 같은 게스트·매치·결과 순번 130으로 복구됐다. 강제 단절은 455ms 뒤 복구됐으며 결과 순번 141→142로 이어졌다. 양측 RTT 중앙값 45/43ms, 95백분위 64/69ms는 해당 검사 환경에서의 관찰값이다. 자료는 `test-results/live-pvp-final.json`이며 테스트 방과 연결은 정리했다.
+
+명령 사용량은 Lua 내부 실행까지 포함해 측정했다. `EVAL` 1회와 내부 `GET` 7회의 교정값은 8회다. 인증·동기화된 두 게이트웨이에 시계 ping 40개를 보낸 구간은 Redis 명령 0회이며, 실제 상태 저장·출력 20회는 총 621회(회당 31.05)다. 메모리 저장소의 같은 시계 ping 구간은 메서드 호출이 360회에서 0회로 줄었다. 대전 전체가 Redis를 사용하지 않는다는 뜻은 아니다. 입력·판정·연결 생존 확인은 계속 공유 저장소를 사용한다. CI의 `REDIS_COMMAND_USAGE` 로그와 `test-results/pvp-store-calls.json`에 근거가 있다.
+
+Vercel과 Upstash가 실제 서버 역할을 하고 로컬 게임 서버가 없는 상태에서 공개 응답을 확인했다. 따라서 개발 PC의 가동 여부에 의존하지 않는다. 다만 PC를 임의로 끄지는 않았으며, 무료 요금제 사용량 한도와 실제 모바일 하드웨어·사람의 재미 평가는 별도 범위다.
+
+Upstash Free는 월 50만 명령 초과 요청을 오류로 처리하므로 한도 도달 시 PvP가 제한된다. 초기 반복 검증에서 사용량 증가를 확인해 시계 동기화와 공유 상태 호출량을 줄였지만, 한도가 없어지는 것은 아니다. [Upstash 한도 정책](https://upstash.com/docs/redis/help/faq)
+
+모든 검증 후 Upstash 관리 화면은 이번 달 약 28만/50만 명령 사용(약 22만 잔여), 비용 US$0.00을 표시했다. 검증 트래픽을 포함한 반올림 수치이며 무료 요금제를 유지했다.
+
+초기 배포 `0323e90`에서도 별도로 약 372초를 관찰했다. 방 대전 3:0 종료·리매치 후 새 방 335.053초, 양측 상태 897회 일치, 오류 0건, 자연 종료 후 461/437ms 자동 복구를 확인했다. 이 자료는 `test-results/live-pvp-production.json`에 보존하며 최종 코드의 검사를 대신하지 않는다.
+
+## 이전 개발·임시 터널 검증 이력
+
+아래 1~5절은 Vercel 이전에 진행한 개발·로컬·임시 터널 검증을 보존한 기록이다. 당시 서버 수, 테스트 수, 주소와 운영 한계를 현재 Production 상태로 해석하지 않는다. 특히 Cloudflare 임시 주소는 친구에게 공유할 운영 주소가 아니다. 최신 배포 결과는 위 기록을 기준으로 한다.
+
 작성일: 2026-12-02 (한국 시간). 사용자 승인에 따라 Beat1·2 입력과 기존 이미지 분위기를 유지하면서 CPU·화면·온라인 대전을 구현했다. 초기 결함 목록은 `MVP_AUDIT_AND_GOAL.ko.md`, 수정 전 플레이 기준선은 `PLAYTEST_AUDIT.ko.md`에 보존했다.
 
-상태: 승인된 개발 범위와 가능한 최종 검증을 완료했다. 상시 호스팅과 실제 모바일 하드웨어 검증은 아래 운영 범위에서 구분한다.
+당시 상태: 승인된 개발 범위와 가능한 최종 검증을 완료했다. 당시에는 상시 호스팅 전이었으며, 이후 Vercel 배포 상태는 위 최신 기록에 추가했다.
 
 ## 1. 화면과 입력
 

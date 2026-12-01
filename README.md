@@ -2,6 +2,10 @@
 
 4박자 안에서 행동 하나를 고르는 게스트 대전 웹게임. CPU, 6자리 방 코드, 빠른 대전을 지원한다. 먼저 3라운드를 이기면 매치 승리다.
 
+**플레이:** [dragonball-clapping.vercel.app](https://dragonball-clapping.vercel.app)
+
+Vercel에서 화면과 PvP WebSocket을 제공하고 Upstash Redis에서 대전 상태를 공유한다. 친구들은 각자 이 주소에 접속하면 되며, 개발 PC의 서버나 임시 터널을 실행할 필요가 없다.
+
 ## 실행
 
 Node.js 24 LTS를 기준으로 한다. 저장소 루트에서 최초 설치:
@@ -52,15 +56,21 @@ npm run test:e2e
 
 E2E는 빌드된 게임을 임시 서버에서 실행한다. `E2E_BASE_URL`을 지정하면 해당 HTTPS 배포 주소의 두 브라우저를 연결해 같은 검사를 수행한다.
 
+CI에서는 Redis 8을 실행하고 실제 Redis를 사용하는 통합·명령 사용량 테스트도 수행한다. 로컬에서 `REDIS_TEST_URL`을 지정하지 않으면 해당 테스트 9개는 건너뛴다. 공개 배포의 검사 결과와 범위는 [최종 검증 기록](docs/FINAL_VERIFICATION.ko.md)에 남긴다.
+
 ## 배포
 
-상시 서버용 Render 설정은 루트 `render.yaml`에 있다. 배포 브랜치 `codex/always-on-pvp`의 Dockerfile을 사용하며, 싱가포르의 단일 유료 인스턴스와 수동 배포로 설정했다. 현재 연결·배포 상태와 공개 검증 절차는 [상시 배포 문서](docs/DEPLOYMENT.ko.md)를 참고한다.
+현재 운영 서비스는 **Vercel**이다. 기존 `dragonball-clapping` 프로젝트가 `codex/always-on-pvp` 브랜치를 Production으로 추적한다. Node 24 Function과 Redis는 Tokyo에 두며, Production과 Preview의 방·큐는 Redis namespace로 분리한다. 설정과 공개 검증 절차는 [Vercel 배포 문서](docs/DEPLOYMENT_VERCEL.ko.md)를 참고한다.
+
+Vercel Hobby의 WebSocket 연결 수명에 맞춰 자동 재연결하고 공유 저장소에서 같은 매치를 복구한다. Upstash Free의 월 50만 명령을 초과하면 Redis 요청이 오류를 반환하여 PvP 이용이 제한된다. Vercel과 Upstash의 사용량을 확인한다. [무료 한도 정책](https://upstash.com/docs/redis/help/faq)
+
+로컬 단일 서버를 Docker로 실행하는 방법도 제공한다.
 
 ```sh
 docker build -t dragonball-clapping .
 docker run --rm -p 8787:8787 dragonball-clapping
 ```
 
-외부 공개 시 HTTPS 프록시가 `/ws`의 WebSocket upgrade를 전달해야 한다. 환경 변수와 복구 정책은 [서버 문서](server/README.md), 완료 범위와 검증 근거는 [최종 검증 기록](docs/FINAL_VERIFICATION.ko.md)을 참고한다.
+Docker 단일 서버를 외부에 공개할 때는 HTTPS 프록시가 `/ws`의 WebSocket upgrade를 전달해야 한다. 로컬 실행 환경은 [서버 문서](server/README.md)를 참고한다.
 
-현재 배포 단위는 **서버 프로세스 한 개**다. 방과 대전은 메모리에 보관되므로 프로세스 재시작 후에는 복구되지 않는다. 다중 인스턴스와 서버 재시작 복구는 공용 저장소를 추가하는 후속 작업이다.
+`npm start`와 Docker의 기본 로컬 서버는 메모리 방식이며, Vercel 배포는 별도의 Redis 분산 서버 진입점을 사용한다. 과거에 준비한 `render.yaml`과 [Render 배포 참고안](docs/DEPLOYMENT.ko.md)은 현재 운영에 사용하지 않는다.
