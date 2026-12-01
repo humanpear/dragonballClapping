@@ -38,7 +38,8 @@ describe("cpu candidate policy", () => {
     ]);
     expect(getCpuCandidateActions({ cpuEnergy: 2, playerEnergy: 0 })).toEqual([
       "ki",
-      "attack"
+      "attack",
+      "kamehameha"
     ]);
     expect(getCpuCandidateActions({ cpuEnergy: 1, playerEnergy: 1 })).toEqual([
       "ki",

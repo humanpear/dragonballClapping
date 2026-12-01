@@ -1,5 +1,6 @@
 import type { Action } from "./domain.js";
 import type { BeatState } from "./beat.js";
+import { getCpuCandidateActions as sharedCandidates } from "../../../shared/game.js";
 
 export interface CpuContext {
   cpuEnergy: number;
@@ -11,47 +12,12 @@ export interface CpuDecision {
   candidates: Action[];
 }
 
-function normalizeEnergy(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-
-  return Math.max(0, Math.trunc(value));
-}
-
 export function shouldCpuDecideAtBeat(beatState: BeatState): boolean {
   return beatState.beatIndex === 3;
 }
 
 export function getCpuCandidateActions(context: CpuContext): Action[] {
-  const cpuEnergy = normalizeEnergy(context.cpuEnergy);
-  const playerEnergy = normalizeEnergy(context.playerEnergy);
-
-  if (cpuEnergy >= 2 && playerEnergy >= 2) {
-    return ["ki", "guard", "attack", "kamehameha", "teleport"];
-  }
-
-  if (cpuEnergy >= 2 && playerEnergy >= 1) {
-    return ["ki", "guard", "attack", "kamehameha"];
-  }
-
-  if (cpuEnergy >= 2 && playerEnergy === 0) {
-    return ["ki", "attack"];
-  }
-
-  if (cpuEnergy >= 1 && playerEnergy >= 1) {
-    return ["ki", "guard", "attack"];
-  }
-
-  if (cpuEnergy >= 1 && playerEnergy === 0) {
-    return ["ki", "attack"];
-  }
-
-  if (cpuEnergy === 0 && playerEnergy >= 1) {
-    return ["ki", "guard"];
-  }
-
-  return ["ki"];
+  return sharedCandidates(context.cpuEnergy, context.playerEnergy);
 }
 
 export function pickUniformCandidate(

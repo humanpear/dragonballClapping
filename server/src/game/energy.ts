@@ -1,4 +1,5 @@
-import { ACTION_ENERGY_COST, ENERGY_RULES, type Action, isAction } from "./domain.js";
+import { ENERGY_RULES, type Action, isAction } from "./domain.js";
+import { applyActionEnergy as sharedApplyEnergy, canAffordAction } from "../../../shared/game.js";
 
 export interface ConfirmedActionInput {
   requestedAction: Action;
@@ -29,18 +30,11 @@ function normalizeEnergy(value: number): number {
 }
 
 export function hasEnoughEnergy(energy: number, action: Action): boolean {
-  const normalizedEnergy = normalizeEnergy(energy);
-  return normalizedEnergy >= ACTION_ENERGY_COST[action];
+  return canAffordAction(energy, action);
 }
 
 export function applyActionEnergy(currentEnergy: number, action: Action): number {
-  const normalizedEnergy = normalizeEnergy(currentEnergy);
-
-  if (action === "ki") {
-    return normalizedEnergy + ENERGY_RULES.gainOnKi;
-  }
-
-  return Math.max(ENERGY_RULES.min, normalizedEnergy - ACTION_ENERGY_COST[action]);
+  return sharedApplyEnergy(action, currentEnergy);
 }
 
 export function confirmActionInput(

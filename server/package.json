@@ -2,12 +2,12 @@
   "name": "@dragonball-clapping/server",
   "version": "0.1.0",
   "private": true,
-  "description": "WebSocket-ready backend shell for Dragonball Clapping",
-  "main": "dist/index.js",
+  "description": "Authoritative multiplayer server for Dragonball Clapping",
+  "main": "dist/server/src/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
+    "start": "node dist/server/src/index.js",
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },

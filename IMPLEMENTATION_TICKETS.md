@@ -1,5 +1,7 @@
 # Dragonball Clapping - Implementation Tickets
 
+> Historical CPU-first planning record. As of 2026-12-02, the user approved the full CPU/UI/PvP implementation. See `README.md`, `AGENTS.md` and `docs/FINAL_VERIFICATION.ko.md` for current behavior and verification.
+
 Generated from `AGENTS.md` with `/plan-eng-review` mindset  
 Mode: `SCOPE_REDUCED (CPU-first)`
 

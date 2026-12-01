@@ -1,17 +1,20 @@
-import { createServerApp, handleWsUpgrade } from "./app.js";
+import { createServerApp } from "./app.js";
 
-const DEFAULT_PORT = 8787;
-
-const configuredPort = process.env.PORT ? Number(process.env.PORT) : DEFAULT_PORT;
-const port = Number.isFinite(configuredPort) ? configuredPort : DEFAULT_PORT;
-
-const { httpServer, wsServer } = createServerApp();
-
-httpServer.on("upgrade", (req, socket, head) => {
-  handleWsUpgrade(wsServer, req, socket, head);
+const configuredPort = Number(process.env.PORT ?? 8787);
+const port = Number.isInteger(configuredPort) && configuredPort >= 0 && configuredPort <= 65535 ? configuredPort : 8787;
+const host = process.env.HOST ?? "0.0.0.0";
+const app = createServerApp({
+  allowedOrigins: process.env.ALLOWED_ORIGINS?.split(",").map(value => value.trim()).filter(Boolean)
+});
+app.httpServer.listen(port, host, () => {
+  console.log(`[server] listening on http://${host}:${port}`);
 });
 
-httpServer.listen(port, () => {
-  // Keep startup logs deterministic for future smoke assertions.
-  console.log(`[server] listening on http://localhost:${port}`);
-});
+let closing = false;
+const stop = () => {
+  if (closing) return;
+  closing = true;
+  void app.close().then(() => { process.exitCode = 0; });
+};
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);

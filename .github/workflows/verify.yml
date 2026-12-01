@@ -1,0 +1,99 @@
+name: Verify Linux Docker and PvP
+
+on:
+  push:
+    branches:
+      - codex/always-on-pvp
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: true
+    steps:
+      - name: Check out the exact source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix server ci
+          npm --prefix client ci
+
+      - name: Run unit tests and lint
+        run: |
+          npm test
+          npm run lint
+
+      - name: Verify checked-in game assets
+        run: |
+          npm --prefix client run verify:game-assets
+          npm --prefix client run verify:bgm-assets
+
+      - name: Build the production Docker image
+        run: docker build --tag dragonball-clapping:ci .
+
+      - name: Start the production container
+        id: start_server
+        run: |
+          docker run --detach --name dragonball-ci \
+            --publish 127.0.0.1:8787:8787 \
+            dragonball-clapping:ci
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:8787/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs dragonball-ci
+          exit 1
+
+      - name: Install Chromium and Linux browser dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify PvP against the container's built client and server
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8787
+        run: node scripts/run-e2e.mjs --trace retain-on-failure --reporter=line
+
+      - name: Collect container diagnostics
+        if: always() && steps.start_server.outcome != 'skipped'
+        run: |
+          mkdir -p test-results
+          docker logs dragonball-ci > test-results/container.log 2>&1 || true
+          docker inspect --format '{{json .State}}' dragonball-ci > test-results/container-state.json 2>&1 || true
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-docker-pvp-failure
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop the test container
+        if: always()
+        run: docker rm --force dragonball-ci > /dev/null 2>&1 || true

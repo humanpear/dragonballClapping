@@ -92,11 +92,27 @@
 3. 플레이어 캐릭터
 - `public/images/battle/player-actions/player-beat1.png`
 - `public/images/battle/player-actions/player-beat2.png`
+- `player-beat2-mobile.png`는 아직 없으므로 런타임에서 요청하지 않는다.
 
 Beat1은 적 캐릭터 단일 이미지를 사용한다. Beat2의 적 오른팔 오버레이는
 적 캐릭터 본체와 **동일한 이미지 크기와 동일한 투명 캔버스 여백**으로
 제작한다. 오른팔 이외의 영역은 투명해야 한다. Beat2 화면에서는
 `적 본체 → 플레이어 → 적 오른팔` 순서로 겹쳐 표시된다.
+
+현재 모바일과 PC는 `player-beat2.png`의 같은 포즈를 공유하고 레이아웃에서
+크기를 조정한다. 전용 모바일 포즈가 추가되면 파일과 자산 경로를 함께 갱신한다.
+
+## 전송용 이미지와 로딩
+
+PNG는 제작 원본으로 보존하며, 화면에서는 같은 위치에 생성한 `.webp`를 사용한다.
+`npm run optimize:images`로 다시 생성한다. 메뉴/전투 배경은 PC 최대 폭 1920px,
+모바일 최대 폭 960px로 비율을 유지해 줄이고, 투명 캐릭터·포즈·버튼은 원래
+크기의 무손실 WebP로 인코딩한다. `public/images/optimized-manifest.json`에
+원본/전송본의 크기와 용량을 기록한다.
+
+전투 프리로드는 현재 기기에 맞는 배경만 받으며, 중복 포즈 요청을 합친다.
+한 요청이 실패하거나 4초를 넘겨도 게임 입장을 막지 않고 다음 입장 때 재시도한다.
+자산 경로 존재 검사는 `npm run verify:game-assets`로 실행한다.
 
 ## 5) 비트/판정 규칙 변경 메모
 

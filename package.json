@@ -4,14 +4,14 @@
   "private": true,
   "description": "Dragonball Clapping web game monorepo bootstrap",
   "scripts": {
-    "dev": "npm --prefix client run dev",
+    "dev": "node scripts/dev.mjs",
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
-    "start": "npm run dev",
+    "start": "node server/dist/server/src/index.js",
     "build": "npm --prefix server run build && npm --prefix client run build",
     "lint": "npm --prefix server run lint && npm --prefix client run lint",
     "test": "npm --prefix server run test && npm --prefix client run test",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build && node scripts/run-e2e.mjs"
   },
   "repository": {
     "type": "git",

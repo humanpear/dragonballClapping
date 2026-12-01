@@ -1,4 +1,6 @@
 import { TURN_TIMING_RULES, type BeatName } from "./domain.js";
+import { getBeatDurationForTurn } from "../../../shared/game.js";
+export { getBeatDurationForTurn };
 
 export type BeatIndex = 1 | 2 | 3 | 4;
 
@@ -15,13 +17,6 @@ const BEAT_NAME_BY_INDEX: Record<BeatIndex, BeatName> = {
   3: "beat3",
   4: "beat4"
 };
-
-export function getBeatDurationForTurn(turn: number): number {
-  const safeTurn = Math.max(1, Math.trunc(turn));
-  const decrease = (safeTurn - 1) * TURN_TIMING_RULES.beatDurationDecayPerTurnMs;
-  const duration = TURN_TIMING_RULES.initialBeatDurationMs - decrease;
-  return Math.max(TURN_TIMING_RULES.minBeatDurationMs, duration);
-}
 
 export function createRoundStartBeatState(): BeatState {
   return {

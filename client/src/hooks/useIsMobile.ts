@@ -6,7 +6,7 @@ export function useIsMobile(breakpointPx: number): boolean {
       return false;
     }
 
-    return window.matchMedia(`(max-width: ${breakpointPx}px)`).matches;
+    return window.matchMedia(`(max-width: ${breakpointPx - 0.02}px)`).matches;
   });
 
   useEffect(() => {
@@ -14,7 +14,7 @@ export function useIsMobile(breakpointPx: number): boolean {
       return;
     }
 
-    const query = window.matchMedia(`(max-width: ${breakpointPx}px)`);
+    const query = window.matchMedia(`(max-width: ${breakpointPx - 0.02}px)`);
     const sync = (): void => {
       setIsMobile(query.matches);
     };

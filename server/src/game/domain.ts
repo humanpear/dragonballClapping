@@ -1,5 +1,5 @@
-export const ACTIONS = ["ki", "attack", "guard", "kamehameha", "teleport"] as const;
-export type Action = (typeof ACTIONS)[number];
+import { ACTIONS, ACTION_COST, TURN_TIMING_RULES, getEnabledActionsByEnergy, type Action } from "../../../shared/game.js";
+export { ACTIONS, TURN_TIMING_RULES, type Action };
 
 export const GAME_PHASES = [
   "input_open",
@@ -18,14 +18,6 @@ export const MATCH_RULES = {
   drawsAllowed: false
 } as const;
 
-export const TURN_TIMING_RULES = {
-  beatsPerTurn: 4,
-  initialBeatDurationMs: 4000,
-  beatDurationDecayPerTurnMs: 50,
-  minBeatDurationMs: 1000,
-  roundResetBeatDurationMs: 4000
-} as const;
-
 export const ENERGY_RULES = {
   initial: 0,
   min: 0,
@@ -38,13 +30,7 @@ export const INVALID_ACTION_POLICY = {
   malformedInput: "reject"
 } as const;
 
-export const ACTION_ENERGY_COST: Record<Action, number> = {
-  ki: 0,
-  attack: 1,
-  guard: 0,
-  kamehameha: 2,
-  teleport: 1
-};
+export const ACTION_ENERGY_COST = ACTION_COST;
 
 const ACTION_SET = new Set<Action>(ACTIONS);
 const GAME_PHASE_SET = new Set<GamePhase>(GAME_PHASES);
@@ -69,13 +55,5 @@ export function assertAction(value: unknown): asserts value is Action {
 }
 
 export function getClientEnabledActions(energy: number): Action[] {
-  if (energy >= 2) {
-    return [...ACTIONS];
-  }
-
-  if (energy >= 1) {
-    return ["ki", "attack", "guard", "teleport"];
-  }
-
-  return ["ki", "guard"];
+  return getEnabledActionsByEnergy(energy);
 }

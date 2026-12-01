@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+# One persistent process owns every room, queue and match.
+# Keep this a paid instance; do not enable horizontal autoscaling.
+services:
+  - type: web
+    name: dragonball-clapping-pvp
+    runtime: docker
+    repo: https://github.com/humanpear/dragonballClapping
+    branch: codex/always-on-pvp
+    region: singapore
+    plan: 0.5c-512mb
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
